@@ -22,10 +22,10 @@ Règles :
 - désinstaller met d'abord de côté les sauvegardes (~/Sauvegardes/Quai) ;
 - les formats Mac/Android/paquets système sont refusés avec la raison.
 """
-import binascii, json, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
+import binascii, glob, json, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "9"
+VERSION = "10"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -1224,6 +1224,9 @@ def main():
             if f.parent.name != ".depot" or f.parent.parent.name != "Jeux":
                 erreur("Refus : ce fichier n'est pas dans un dossier de dépôt de Quai.")
             shutil.rmtree(f, ignore_errors=True) if f.is_dir() else f.unlink(missing_ok=True)
+            # Envoi annulé (04/12/2026) : temporaires rsync « .nom.XXXXXX » restés à côté.
+            for t in f.parent.glob("." + glob.escape(f.name) + ".??????"):
+                shutil.rmtree(t, ignore_errors=True) if t.is_dir() else t.unlink(missing_ok=True)
             emit("fin", msg="Fichier envoyé effacé.")
         elif cmd == "liste": liste()
         elif cmd == "desinstaller": desinstaller(args)
