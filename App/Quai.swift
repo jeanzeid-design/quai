@@ -129,12 +129,13 @@ enum Ally {
         // Vraie avancée (26/11/2026) : « du » additionnait les fichiers temporaires de rsync
         // (.nom.XXXXXX) et les restes d'un envoi interrompu, d'où un 100 % affiché trop tôt.
         // Pour chaque fichier, on ne compte que la plus grande de ses versions présentes.
+        // 04/12/2026 : pour un fichier seul, le temporaire (.nom.XXXXXX) est à côté de la cible,
+        // pas dedans ; il n'était jamais compté (jauge à 0 %). Seul le nom ramené (k) est filtré.
         let mesure = "python3 -I -c " + q(#"""
         import os,re,sys
         best={}
         cibles=[os.path.normpath(c) for c in sys.argv[1:]]
         def compte(chemin):
-            if not any(chemin==c or chemin.startswith(c+"/") for c in cibles): return
             try: t=os.path.getsize(chemin)
             except OSError: return
             d,n=os.path.split(chemin)
