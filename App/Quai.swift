@@ -40,7 +40,20 @@ final class Tampon: @unchecked Sendable {
     }
 }
 
+/// Le rsync en cours, pour pouvoir l'arrêter depuis la fenêtre (04/12/2026 : Jean ne pouvait
+/// pas annuler un envoi de 13,8 Go voué au refus).
+final class EnvoiEnCours: @unchecked Sendable {
+    private let verrou = NSLock()
+    private var processus: Process?
+    private var annule = false
+    func demarre(_ p: Process) { verrou.lock(); processus = p; annule = false; verrou.unlock() }
+    func fini() { verrou.lock(); processus = nil; verrou.unlock() }
+    func annuler() { verrou.lock(); annule = true; processus?.terminate(); verrou.unlock() }
+    var estAnnule: Bool { verrou.lock(); defer { verrou.unlock() }; return annule }
+}
+
 enum Ally {
+    static let envoi = EnvoiEnCours()
     static let hote = "ally"
     static let moteurDistant = ".local/share/quai/quai_ally.py"
     static let ssh = "/usr/bin/ssh"
@@ -83,7 +96,8 @@ enum Ally {
         return dernier
     }
 
-    static func lancer(_ exe: String, _ args: [String], ligne: @escaping (String) -> Void) async -> Int32 {
+    static func lancer(_ exe: String, _ args: [String], processus: ((Process) -> Void)? = nil,
+                       ligne: @escaping (String) -> Void) async -> Int32 {
         await withCheckedContinuation { cont in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: exe)
@@ -104,7 +118,7 @@ enum Ally {
                 tampon.vider().forEach(ligne)
                 cont.resume(returning: proc.terminationStatus)
             }
-            do { try p.run() } catch { cont.resume(returning: -1) }
+            do { try p.run(); processus?(p) } catch { cont.resume(returning: -1) }
         }
     }
 
@@ -162,7 +176,9 @@ enum Ally {
             }
         }
         let code = await lancer("/usr/bin/rsync", ["-a", "--partial", "-e", "ssh " + options.joined(separator: " "),
-                                                    ] + sources.map(\.path) + ["\(hote):\(dossier)/"]) { _ in }
+                                                    ] + sources.map(\.path) + ["\(hote):\(dossier)/"],
+                                processus: { envoi.demarre($0) }) { _ in }
+        envoi.fini()
         suivi.cancel()
         return code == 0
     }
@@ -323,6 +339,14 @@ final class Quai: ObservableObject {
         etape = .envoi(url.lastPathComponent, 0)
         let ok = await Ally.envoyer(url, vers: dossier, taille: taille) { [weak self] p in
             self?.etape = .envoi(url.lastPathComponent, p)
+        }
+        if Ally.envoi.estAnnule {
+            // rsync --partial garde le morceau reçu sous le vrai nom : on l'efface, temporaires compris.
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            for f in [url] + Quai.morceaux(url) {
+                _ = await Ally.appel("effacer_depot", ["fichier": dossier + "/" + f.lastPathComponent])
+            }
+            etape = .aucune; return
         }
         guard ok else { etape = .erreur("L'envoi vers l'Ally a échoué (Wi-Fi coupé ?). Redépose le fichier pour reprendre."); return }
         fichierDistant = dossier + "/" + url.lastPathComponent
@@ -563,7 +587,11 @@ struct Fenetre: View {
                 Carte {
                     Text("Envoi de \(nom) vers l'Ally…").font(.headline)
                     ProgressView(value: p)
-                    Text("\(Int(p * 100)) %").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Text("\(Int(p * 100)) %").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Annuler l'envoi") { Ally.envoi.annuler() }
+                    }
                 }
             case .confirmation:
                 Carte {
