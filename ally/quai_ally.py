@@ -25,7 +25,7 @@ Règles :
 import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "15"
+VERSION = "16"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -63,7 +63,7 @@ ROM_MAP = {
     ".nds": ("nds", ["melonds", "desmume"]),
     ".chd": ("psx", ["swanstation", "mednafen_psx_hw", "pcsx_rearmed"]),
     ".cue": ("psx", ["swanstation", "mednafen_psx_hw", "pcsx_rearmed"]),
-    ".xci": ("switch", "eden"), ".nsp": ("switch", "eden"),
+    ".xci": ("switch", "eden"), ".nsp": ("switch", "eden"), ".nup": ("switch", "eden"),
 }
 EXE_EXCLUS = re.compile(
     r"(unins|uninstall|setup|install|redist|vc_?redist|vcredist|dxsetup|directx|dotnet|ndp\d|"
@@ -364,7 +364,7 @@ def analyser(f):
             # Switch 2 (06/12/2026) : même extensions que la Switch 1 ; Jean choisit la console
             # dans Quai. Le nom du fichier suffit souvent à deviner.
             emus2 = [e for e in EMUS_SWITCH2 if (LAUNCHERS / f"{e}.sh").exists()]
-            devine = bool(re.search(r"switch[ _.-]?2|\bns2\b|\bnx2\b", f.name, re.I))
+            devine = bool(re.search(r"switch[ _.-]?2|\bns2\b|\bnx2\b", f.name, re.I)) or ext == ".nup"
             if not (LAUNCHERS / "eden.sh").exists() and not emus2:
                 return {**base, "type": "refus", "note": "Jeu Switch, mais aucun émulateur Switch n'est installé."}
             return {**base, "type": "rom", "systeme": sysdir, "switch2": emus2, "switch2_devine": devine,
@@ -1049,6 +1049,34 @@ def lancement_yuzu(d, exe):
     (d / "lancer.sh").chmod(0o755)
     return True
 
+# Repacks Switch 2 (06/12/2026, Pokopia FitGirl) : ils livrent un émulateur WINDOWS (Lichii qui
+# lance Fritchii) et le jeu en .nup (paquet Switch 2). Par Proton, Fritchii s'arrêtait sur
+# « offset is too big ». Orchid natif lit le .nup : clés du repack copiées vers Orchid (sans
+# écraser), lancer.sh remplacé (l'ancien gardé en lancer.sh.windows). Réglé avec Jean.
+def lancement_switch2(d, exe, meta):
+    jeu = Path(exe).parent
+    nups = sorted(jeu.rglob("*.nup"), key=lambda p: p.stat().st_size, reverse=True)
+    emu = next((e for e in EMUS_SWITCH2 if (LAUNCHERS / f"{e}.sh").exists()), None)
+    if not nups or not emu:
+        return False
+    cle = next(iter(jeu.rglob("prod.keys")), None)
+    dest = HOME / ".local/share" / emu / "keys/prod.keys"
+    if cle and not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cle, dest)
+    lanceur = d / "lancer.sh"
+    if lanceur.exists() and not (d / "lancer.sh.windows").exists():
+        shutil.copy2(lanceur, d / "lancer.sh.windows")
+    lanceur.write_text(f"""#!/bin/bash
+# Écrit par Quai : jeu Switch 2 (.nup) par {emu} natif, en plein écran.
+# Émulateur Windows livré par le repack : lancer.sh.windows
+exec "{LAUNCHERS / (emu + '.sh')}" -f -g "{nups[0]}"
+""")
+    lanceur.chmod(0o755)
+    meta.update(systeme="switch2", emu=emu)
+    etape(f"Jeu Switch 2 : lancé par {emu} (Linux), pas par l'émulateur Windows du repack.")
+    return True
+
 def finaliser(args):
     d = args.get("_d") or trouver_jeu(args["id"])
     meta = fiche(d)
@@ -1074,6 +1102,7 @@ def finaliser(args):
         if regler_manette_yuzu(d, exe):
             meta["manette_yuzu"] = True
         lancement_yuzu(d, exe)
+        lancement_switch2(d, exe, meta)
     else:
         Path(exe).chmod(Path(exe).stat().st_mode | 0o755)
         lanceur, start, options = Path(exe), Path(exe).parent, ""
