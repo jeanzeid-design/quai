@@ -233,8 +233,15 @@ final class Quai: ObservableObject {
     @Published var note = ""
     @Published var modeExe = "installeur"         // installeur | interactif | jeu
     @Published var forcerClics = false
+    // Jeu Switch : console visée (06/12/2026). "eden" = Switch 1, sinon un émulateur Switch 2.
+    @Published var emusSwitch2: [String] = []
+    @Published var emuSwitch = "eden"
     var fichierDistant = ""
     var dest = "interne"
+
+    static func nomEmu(_ e: String) -> String {
+        ["orchid": "Orchid (conseillé pour l'Ally)", "cheezyemu": "CheezyEmu (FSR d'AMD)"][e] ?? e
+    }
 
     static let refus: [String: String] = [
         "dmg": "Un .dmg est une application Mac : elle ne peut pas tourner sur l'Ally, ni sous Linux ni avec Proton.",
@@ -366,6 +373,8 @@ final class Quai: ObservableObject {
         note = a["note"] as? String ?? ""
         nom = a["nom"] as? String ?? url.deletingPathExtension().lastPathComponent
         modeExe = "installeur"; forcerClics = false
+        emusSwitch2 = a["switch2"] as? [String] ?? []
+        emuSwitch = (a["switch2_devine"] as? Bool ?? false) ? (emusSwitch2.first ?? "eden") : "eden"
         if typeDetecte == "refus" {
             await effacerDepot()
             etape = .erreur(note); return
@@ -389,6 +398,7 @@ final class Quai: ObservableObject {
         if typeDetecte == "exe" {
             if modeExe == "jeu" { args["mode"] = "jeu" } else { args["interactif"] = true }
         } else if forcerClics { args["interactif"] = true }
+        if typeDetecte == "rom" && emuSwitch != "eden" { args["emu"] = emuSwitch }
         // Installeur Windows automatique : le moteur passe l'Ally en mode Bureau (25/11/2026).
         if args["interactif"] == nil && args["mode"] == nil
             && ["inno", "nsis", "msi", "archive", "iso", "dossier"].contains(typeDetecte) {
@@ -610,6 +620,13 @@ struct Fenetre: View {
                         Picker("", selection: $quai.modeExe) {
                             Text("C'est un installeur : je clique dans ses fenêtres sur l'Ally").tag("installeur")
                             Text("C'est le jeu lui-même, sans installation").tag("jeu")
+                        }.pickerStyle(.radioGroup).labelsHidden()
+                    } else if quai.typeDetecte == "rom" && !quai.emusSwitch2.isEmpty {
+                        Picker("", selection: $quai.emuSwitch) {
+                            Text("Jeu Switch : Eden").tag("eden")
+                            ForEach(quai.emusSwitch2, id: \.self) { e in
+                                Text("Jeu Switch 2 : \(Quai.nomEmu(e))").tag(e)
+                            }
                         }.pickerStyle(.radioGroup).labelsHidden()
                     } else if ["inno", "nsis", "msi", "archive", "iso"].contains(quai.typeDetecte) {
                         Toggle("Installer à la main (si l'installation automatique a déjà échoué)", isOn: $quai.forcerClics)

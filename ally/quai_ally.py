@@ -25,12 +25,15 @@ Règles :
 import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "14"
+VERSION = "15"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
 SAUV = HOME / "Sauvegardes/Quai"
 LAUNCHERS = HOME / "Emulation/tools/launchers"
+# Émulateurs Switch 2, par ordre de préférence (lanceurs posés le 06/12/2026 dans LAUNCHERS) :
+# Orchid (MythosOfs/Orchid, conseillé pour AMD sous Linux), CheezyEmu (CheezerWheezer, FSR AMD).
+EMUS_SWITCH2 = ["orchid", "cheezyemu"]
 RA_CORES = HOME / ".var/app/org.libretro.RetroArch/config/retroarch/cores"
 ROMS = HOME / "Emulation/roms"
 
@@ -358,9 +361,14 @@ def analyser(f):
     if ext in ROM_MAP:
         sysdir, cores = ROM_MAP[ext]
         if cores == "eden":
-            if not (LAUNCHERS / "eden.sh").exists():
-                return {**base, "type": "refus", "note": "Jeu Switch, mais l'émulateur Eden n'est plus installé."}
-            return {**base, "type": "rom", "systeme": sysdir, "note": "Jeu Switch : rangé pour l'émulateur Eden."}
+            # Switch 2 (06/12/2026) : même extensions que la Switch 1 ; Jean choisit la console
+            # dans Quai. Le nom du fichier suffit souvent à deviner.
+            emus2 = [e for e in EMUS_SWITCH2 if (LAUNCHERS / f"{e}.sh").exists()]
+            devine = bool(re.search(r"switch[ _.-]?2|\bns2\b|\bnx2\b", f.name, re.I))
+            if not (LAUNCHERS / "eden.sh").exists() and not emus2:
+                return {**base, "type": "refus", "note": "Jeu Switch, mais aucun émulateur Switch n'est installé."}
+            return {**base, "type": "rom", "systeme": sysdir, "switch2": emus2, "switch2_devine": devine,
+                    "note": "Jeu Switch : rangé pour Eden (Switch 1) ou, si tu le choisis, pour un émulateur Switch 2."}
         core = next((c for c in cores if (RA_CORES / f"{c}_libretro.so").exists()), None)
         if not core:
             return {**base, "type": "refus", "note": f"ROM « {sysdir} », mais aucun cœur RetroArch adapté n'est installé."}
@@ -559,11 +567,16 @@ def installer(args):
 
     if t == "rom":
         sysdir = info["systeme"]
+        emu = args.get("emu")
+        if sysdir == "switch" and emu in EMUS_SWITCH2:
+            sysdir = "switch2"
         cible = ROMS / sysdir
         cible.mkdir(parents=True, exist_ok=True)
         rom = cible / f.name
         shutil.move(str(f), rom)
         meta.update(rom=str(rom), systeme=sysdir)
+        if sysdir == "switch2":
+            meta["emu"] = emu
         ecrire_fiche(d, meta)
         return finaliser({"id": id_, "exe": str(rom), "_d": d})
 
@@ -1045,6 +1058,8 @@ def finaliser(args):
         rom = Path(exe)
         if meta["systeme"] == "switch":
             cible, opts = LAUNCHERS / "eden.sh", f'-f -g "{rom}"'
+        elif meta["systeme"] == "switch2":
+            cible, opts = LAUNCHERS / f"{meta.get('emu', 'orchid')}.sh", f'-f -g "{rom}"'
         else:
             core = next(c for c in ROM_MAP[rom.suffix.lower()][1] if (RA_CORES / f"{c}_libretro.so").exists())
             cible, opts = LAUNCHERS / "retroarch.sh", f'-L "{RA_CORES / (core + "_libretro.so")}" "{rom}"'
