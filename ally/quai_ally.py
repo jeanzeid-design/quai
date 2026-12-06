@@ -22,10 +22,10 @@ Règles :
 - désinstaller met d'abord de côté les sauvegardes (~/Sauvegardes/Quai) ;
 - les formats Mac/Android/paquets système sont refusés avec la raison.
 """
-import binascii, glob, json, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
+import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "10"
+VERSION = "11"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -873,6 +873,102 @@ cd "{exe.parent}"
 exec umu-run "{exe}" {args} "$@"
 """
 
+# ── yuzu : manette (06/12/2026) ─────────────────────────────────────────────
+# Les repacks Switch (FitGirl) livrent yuzu réglé sur le CLAVIER : la manette de l'Ally
+# ne répondait pas. yuzu repère une manette par le guid SDL, qui dépend de la version
+# de SDL : la sonde (sonde_manette.exe, compilée par zig) charge le SDL2.dll de yuzu
+# (ou SDL 2.0.14, celle des yuzu 2021 où SDL est intégré à l'exe) dans le préfixe du jeu
+# et rend guid + correspondances, comme l'« Auto map » de yuzu. Disposition par
+# position (A de la Switch = bouton de droite), format relevé sur citron.
+SONDE = Path(__file__).resolve().parent / "sonde_manette.exe"
+SDL_2014 = Path(__file__).resolve().parent / "SDL2-2.0.14.dll"
+# bouton Switch → bouton de manette SDL (SDL_GameControllerButton)
+YUZU_BOUTONS = {"a": 1, "b": 0, "x": 3, "y": 2, "lstick": 7, "rstick": 8, "l": 9, "r": 10,
+                "plus": 6, "minus": 4, "home": 5, "dup": 11, "ddown": 12, "dleft": 13, "dright": 14}
+HAT = {1: "up", 2: "right", 4: "down", 8: "left"}
+
+def sonde_manette(pfx, sdl):
+    sortie = Path(tempfile.mkstemp(prefix="quai-sonde-", suffix=".txt")[1])
+    try:
+        subprocess.run(["umu-run", str(SONDE), chemin_windows(sdl), chemin_windows(sortie)],
+                       env=env_proton(pfx), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        lignes = [l.split("\t", 1) for l in sortie.read_text(errors="replace").splitlines() if "\t" in l]
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        sortie.unlink(missing_ok=True)
+    if not lignes or lignes[0][0] in ("ERREUR", "AUCUNE"):
+        return None
+    guid, binds = lignes[0][0], {}
+    for k, v in lignes[1:]:
+        if re.fullmatch(r"[ab]\d+", k):
+            binds[k] = v
+        elif re.fullmatch(r"[0-9a-f]{32}", k):
+            break                      # 2e manette : on s'en tient à la première
+    return guid, binds
+
+def regler_manette_yuzu(d, exe):
+    jeu = Path(exe).parent
+    ini = jeu / "user/config/qt-config.ini"
+    if not re.match(r"yuzu", Path(exe).name, re.I) or not ini.exists():
+        return False
+    sdl = jeu / "SDL2.dll"
+    if not sdl.exists():
+        sdl = SDL_2014
+    if not SONDE.exists() or not sdl.exists():
+        return False
+    etape("Réglage de la manette dans yuzu…")
+    r = sonde_manette(d / "pfx", sdl)
+    if not r:
+        etape("Manette non vue par yuzu : réglage laissé tel quel.")
+        return False
+    guid, b = r
+    base = f"engine:sdl,port:0,guid:{guid}"
+    def bouton(n):
+        v = b.get(f"b{n}", "")
+        if v.startswith("button:"):
+            return f"{base},button:{v[7:]}"
+        if v.startswith("hat:"):
+            h, m = v[4:].split(":")
+            return f"{base},hat:{h},direction:{HAT.get(int(m), 'up')}"
+        if v.startswith("axis:"):
+            return f"{base},axis:{v[5:]},threshold:0.500000,direction:+,invert:+"
+        return None
+    def gachette(n):
+        v = b.get(f"a{n}", "")
+        if v.startswith("axis:"):
+            return f"{base},axis:{v[5:]},threshold:0.500000,direction:+,invert:+"
+        if v.startswith("button:"):
+            return f"{base},button:{v[7:]}"
+        return None
+    def stick(nx, ny):
+        x, y = b.get(f"a{nx}", ""), b.get(f"a{ny}", "")
+        if not (x.startswith("axis:") and y.startswith("axis:")):
+            return None
+        return (f"{base},axis_x:{x[5:]},axis_y:{y[5:]},deadzone:0.150000,range:1.000000,"
+                "invert_x:+,invert_y:+,offset_x:0.000000,offset_y:0.000000")
+    regl = {f"button_{k}": bouton(n) for k, n in YUZU_BOUTONS.items()}
+    regl.update(button_zl=gachette(4), button_zr=gachette(5), lstick=stick(0, 1), rstick=stick(2, 3))
+    regl = {k: v for k, v in regl.items() if v}
+    if "button_a" not in regl or "lstick" not in regl:
+        return False
+    sauve = ini.with_name("qt-config.ini.avant-quai")
+    if not sauve.exists():
+        shutil.copy2(ini, sauve)
+    brut = ini.read_bytes().decode("utf-8", "replace")
+    fin = "\r\n" if "\r\n" in brut else "\n"      # yuzu Windows écrit en CRLF : on garde
+    lignes = brut.splitlines()
+    for i, l in enumerate(lignes):
+        m = re.match(r"player_0_([a-z_]+)(\\default)?=", l)
+        if m and m.group(1) in regl:
+            lignes[i] = (f"player_0_{m.group(1)}\\default=false" if m.group(2)
+                         else f'player_0_{m.group(1)}="{regl[m.group(1)]}"')
+        elif re.match(r"player_0_connected=", l):
+            lignes[i] = "player_0_connected=true"
+    ini.write_bytes((fin.join(lignes) + fin).encode("utf-8"))
+    etape("Manette de l'Ally réglée dans yuzu.")
+    return True
+
 def finaliser(args):
     d = args.get("_d") or trouver_jeu(args["id"])
     meta = fiche(d)
@@ -893,6 +989,8 @@ def finaliser(args):
         lanceur.write_text(script_proton(d / "pfx", Path(exe)))
         lanceur.chmod(0o755)
         start, options = d, ""
+        if regler_manette_yuzu(d, exe):
+            meta["manette_yuzu"] = True
     else:
         Path(exe).chmod(Path(exe).stat().st_mode | 0o755)
         lanceur, start, options = Path(exe), Path(exe).parent, ""
@@ -1219,6 +1317,12 @@ def main():
             d = trouver_jeu(args["id"]); m = fiche(d)
             choisir_ou_finaliser(d, m, [d / "jeu", d / "pfx/drive_c"])
         elif cmd == "version": emit("fin", version=VERSION)
+        elif cmd == "manette":
+            d = trouver_jeu(args["id"]); m = fiche(d)
+            ok = m.get("exe") and regler_manette_yuzu(d, m["exe"])
+            if ok:
+                m["manette_yuzu"] = True; ecrire_fiche(d, m)
+            emit("fin", ok=bool(ok), msg="Manette réglée dans yuzu." if ok else "Rien à régler (pas yuzu, ou manette absente).")
         elif cmd == "effacer_depot":
             f = Path(args["fichier"]).resolve()
             if f.parent.name != ".depot" or f.parent.parent.name != "Jeux":

@@ -122,17 +122,25 @@ enum Ally {
         }
     }
 
-    /// Met le moteur à jour sur l'Ally s'il diffère de celui embarqué dans l'application.
+    /// Met le moteur à jour sur l'Ally s'il diffère de celui embarqué dans l'application,
+    /// avec ses deux compagnons (06/12/2026) : la sonde de manette pour yuzu et SDL 2.0.14.
     static func deployerMoteur() async -> Bool {
-        guard let local = Bundle.main.url(forResource: "quai_ally", withExtension: "py"),
-              let data = try? Data(contentsOf: local) else { return false }
-        let empreinte = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        var distante = ""
-        _ = await lancer(ssh, options + [hote, "sha256sum \(moteurDistant) 2>/dev/null | cut -d' ' -f1"]) { distante += $0 }
-        if distante.trimmingCharacters(in: .whitespaces) == empreinte { return true }
+        let fichiers = ["quai_ally.py", "sonde_manette.exe", "SDL2-2.0.14.dll"]
         _ = await lancer(ssh, options + [hote, "mkdir -p .local/share/quai"]) { _ in }
-        let code = await lancer("/usr/bin/scp", ["-q"] + options + [local.path, "\(hote):\(moteurDistant)"]) { _ in }
-        return code == 0
+        for nom in fichiers {
+            guard let local = Bundle.main.url(forResource: nom, withExtension: nil),
+                  let data = try? Data(contentsOf: local) else {
+                if nom == "quai_ally.py" { return false } else { continue }
+            }
+            let empreinte = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let distant = ".local/share/quai/" + nom
+            var vu = ""
+            _ = await lancer(ssh, options + [hote, "sha256sum \(q(distant)) 2>/dev/null | cut -d' ' -f1"]) { vu += $0 }
+            if vu.trimmingCharacters(in: .whitespaces) == empreinte { continue }
+            let code = await lancer("/usr/bin/scp", ["-q"] + options + [local.path, "\(hote):\(distant)"]) { _ in }
+            if code != 0 && nom == "quai_ally.py" { return false }
+        }
+        return true
     }
 
     /// Envoie un fichier ou un dossier ; `progres` reçoit 0…1 (mesuré côté Ally toutes les 2 s).
