@@ -25,7 +25,7 @@ Règles :
 import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "18"
+VERSION = "19"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -1095,7 +1095,7 @@ def regler_manette_sdl3(emu, forcer=False):
     if not ini.exists():
         return False
     brut = ini.read_bytes().decode("utf-8", "replace")
-    if not forcer and f"guid:{GUID_ALLY_SDL3}" in brut:
+    if not forcer and f"guid:{GUID_ALLY_SDL3}" in brut and re.search(r"^language_index=2", brut, re.M):
         return True
     fin = "\r\n" if "\r\n" in brut else "\n"
     g = f"guid:{GUID_ALLY_SDL3},port:0,engine:sdl"
@@ -1115,10 +1115,20 @@ def regler_manette_sdl3(emu, forcer=False):
         shutil.copy2(ini, sauve)
     L = brut.splitlines()
     for i, l in enumerate(L):
-        m = re.match(r"player_0_([a-z_]+)(\\default)?=", l)
+        m = re.match(r"player_[08]_([a-z_]+)(\\default)?=", l)
         if m and m.group(1) in regl:
-            L[i] = (f"player_0_{m.group(1)}\\default=false" if m.group(2)
-                    else f'player_0_{m.group(1)}="{regl[m.group(1)]}"')
+            j = l[7]
+            L[i] = (f"player_{j}_{m.group(1)}\\default=false" if m.group(2)
+                    else f'player_{j}_{m.group(1)}="{regl[m.group(1)]}"')
+        # Mode TV : en mode portable, la Switch émulée attend les Joy-Con du joueur « portable »
+        # (8) et Pokopia ignorait la manette Pro du joueur 1 (06/12/2026). Console en français,
+        # région Europe (indices 2), demandé par Jean.
+        elif re.match(r"(use_docked_mode|language_index|region_index)\\default=", l):
+            L[i] = l.split("\\")[0] + "\\default=false"
+        elif l.startswith("use_docked_mode="):
+            L[i] = "use_docked_mode=1"
+        elif re.match(r"(language_index|region_index)=", l):
+            L[i] = l.split("=")[0] + "=2"
     ini.write_bytes((fin.join(L) + fin).encode("utf-8"))
     return True
 
