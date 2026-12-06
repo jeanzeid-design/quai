@@ -125,7 +125,7 @@ enum Ally {
     /// Met le moteur à jour sur l'Ally s'il diffère de celui embarqué dans l'application,
     /// avec ses deux compagnons (06/12/2026) : la sonde de manette pour yuzu et SDL 2.0.14.
     static func deployerMoteur() async -> Bool {
-        let fichiers = ["quai_ally.py", "sonde_manette.exe", "SDL2-2.0.14.dll"]
+        let fichiers = ["quai_ally.py", "sonde_manette.exe", "SDL2-2.0.14.dll", "SDL2-2.0.12.dll"]
         _ = await lancer(ssh, options + [hote, "mkdir -p .local/share/quai"]) { _ in }
         for nom in fichiers {
             guard let local = Bundle.main.url(forResource: nom, withExtension: nil),

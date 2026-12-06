@@ -10,7 +10,7 @@ echo "→ compilation"
 swiftc -O -swift-version 5 -parse-as-library -module-name Quai -framework AppKit -framework SwiftUI \
     App/Quai.swift -o "$APP/Contents/MacOS/Quai"
 cp ally/quai_ally.py "$RES/quai_ally.py"
-cp ally/sonde/sonde_manette.exe ally/sonde/SDL2-2.0.14.dll "$RES/"
+cp ally/sonde/sonde_manette.exe ally/sonde/SDL2-2.0.14.dll ally/sonde/SDL2-2.0.12.dll "$RES/"
 [ -f icone/AppIcon.icns ] && cp icone/AppIcon.icns "$RES/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

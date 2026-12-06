@@ -25,7 +25,7 @@ Règles :
 import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "11"
+VERSION = "12"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -882,6 +882,18 @@ exec umu-run "{exe}" {args} "$@"
 # position (A de la Switch = bouton de droite), format relevé sur citron.
 SONDE = Path(__file__).resolve().parent / "sonde_manette.exe"
 SDL_2014 = Path(__file__).resolve().parent / "SDL2-2.0.14.dll"
+SDL_2012 = Path(__file__).resolve().parent / "SDL2-2.0.12.dll"
+
+def sdl_integre(exe):
+    """yuzu sans SDL2.dll : SDL est dans l'exe. Le guid change avec la version (06/12/2026,
+    Xenoblade 1, yuzu EA 1502 = SDL 2.0.12 : manette vue en XInput, guid en …7801, axes
+    du stick droit et des gâchettes décalés ; le guid RawInput de SDL 2.0.14 ne répondait pas).
+    SDL 2.0.14 a ajouté le pilote RawInput : sa présence dans l'exe tranche."""
+    try:
+        data = Path(exe).read_bytes()
+    except OSError:
+        return SDL_2014
+    return SDL_2014 if b"SDL_JOYSTICK_RAWINPUT" in data else SDL_2012
 # bouton Switch → bouton de manette SDL (SDL_GameControllerButton)
 YUZU_BOUTONS = {"a": 1, "b": 0, "x": 3, "y": 2, "lstick": 7, "rstick": 8, "l": 9, "r": 10,
                 "plus": 6, "minus": 4, "home": 5, "dup": 11, "ddown": 12, "dleft": 13, "dright": 14}
@@ -914,7 +926,7 @@ def regler_manette_yuzu(d, exe):
         return False
     sdl = jeu / "SDL2.dll"
     if not sdl.exists():
-        sdl = SDL_2014
+        sdl = sdl_integre(exe)
     if not SONDE.exists() or not sdl.exists():
         return False
     etape("Réglage de la manette dans yuzu…")
@@ -965,6 +977,13 @@ def regler_manette_yuzu(d, exe):
                          else f'player_0_{m.group(1)}="{regl[m.group(1)]}"')
         elif re.match(r"player_0_connected=", l):
             lignes[i] = "player_0_connected=true"
+        # Console en français, région Europe (06/12/2026 : Xenoblade 1 démarrait en anglais,
+        # yuzu étant réglé sur USA / anglais américain). Indices yuzu : langue 2 = français,
+        # région 2 = Europe.
+        elif re.match(r"(language_index|region_index)\\default=", l):
+            lignes[i] = l.split("\\")[0] + "\\default=false"
+        elif re.match(r"(language_index|region_index)=", l):
+            lignes[i] = l.split("=")[0] + "=2"
     ini.write_bytes((fin.join(lignes) + fin).encode("utf-8"))
     etape("Manette de l'Ally réglée dans yuzu.")
     return True
