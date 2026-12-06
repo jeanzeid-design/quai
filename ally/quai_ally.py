@@ -25,7 +25,7 @@ Règles :
 import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "17"
+VERSION = "18"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -1084,7 +1084,11 @@ exec "{LAUNCHERS / (emu + '.sh')}" -f -g "{nups[0]}"
 # a été relevé par ally/sonde/sonde_sdl3 dans l'environnement exact du jeu : hors de Steam il
 # diffère, d'où la valeur relevée ici. Correspondance SDL : a:b0 b:b1 x:b2 y:b3 back:b6
 # start:b7 guide:b8 L:b4 R:b5 L3:b9 R3:b10 croix hat0, gâchettes a2/a5, sticks a0/a1 et a3/a4.
-GUID_ALLY_SDL3 = "030079f6de280000ff11000001000000"
+# ATTENTION : yuzu/Eden/Orchid effacent les octets 2-3 du guid SDL (empreinte du nom) avant de
+# comparer (vu le 06/12/2026 : avec « 030079f6… » Orchid ouvrait la manette mais ne la reliait à
+# rien ; la config de Citron qui marche porte bien « 0000 » à cet endroit). Guid relevé :
+# 030079f6de280000ff11000001000000 → guid à écrire :
+GUID_ALLY_SDL3 = "03000000de280000ff11000001000000"
 
 def regler_manette_sdl3(emu, forcer=False):
     ini = HOME / ".config" / emu / "qt-config.ini"
