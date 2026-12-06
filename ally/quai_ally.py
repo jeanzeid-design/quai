@@ -25,7 +25,7 @@ Règles :
 import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "13"
+VERSION = "14"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -988,8 +988,10 @@ def regler_manette_yuzu(d, exe):
         # de Steam ferme proprement), souris masquée (06/12/2026, demande de Jean).
         elif re.match(r"(fullscreen|confirmClose|hideInactiveMouse)\\default=", l):
             lignes[i] = l.split("\\")[0] + "\\default=false"
-        elif re.match(r"(fullscreen|hideInactiveMouse)=", l):
-            lignes[i] = l.split("=")[0] + "=true"
+        elif re.match(r"fullscreen=", l):
+            lignes[i] = "fullscreen=false"      # le plein écran vient de F11 (lancer.sh)
+        elif re.match(r"hideInactiveMouse=", l):
+            lignes[i] = "hideInactiveMouse=true"
         elif re.match(r"confirmClose=", l):
             lignes[i] = "confirmClose=false"
     ini.write_bytes((fin.join(lignes) + fin).encode("utf-8"))
@@ -1004,15 +1006,33 @@ def jeu_switch(jeu):
     cands = [p for p in cands if p.stat().st_size > 1 << 30]
     return max(cands, key=lambda p: p.stat().st_size) if cands else None
 
+# Plein écran (06/12/2026) : « fullscreen=true » est ignoré au démarrage par les yuzu de 2021
+# et réécrit à false. Ce qui marche, vérifié par Jean sur Xenoblade 1 : envoyer F11 (raccourci
+# plein écran de yuzu) par xdotool sur l'écran X de gamescope, une seule fois, quand le titre de
+# la fenêtre montre un jeu (« yuzu … | jeu »). Deux F11 s'annulent : on remet donc la config en
+# fenêtré juste avant chaque lancement.
+def script_yuzu(pfx, exe, args=""):
+    ini = Path(exe).parent / "user/config/qt-config.ini"
+    gardien = f"""# Écrit par Quai : yuzu part en fenêtre, puis F11 dès qu'un jeu tourne.
+[ -f "{ini}" ] && sed -i 's/^fullscreen=true/fullscreen=false/' "{ini}"
+(
+  export DISPLAY="${{DISPLAY:-:1}}"
+  for i in $(seq 1 600); do
+    sleep 1
+    if xdotool search --name "^yuzu.*[|] " >/dev/null 2>&1; then sleep 3; xdotool key F11; break; fi
+  done
+) >/dev/null 2>&1 &
+"""
+    return script_proton(pfx, exe, args).replace('cd "', gardien + 'cd "', 1)
+
 def lancement_yuzu(d, exe):
-    """Réécrit lancer.sh pour que yuzu démarre le jeu tout de suite (en plein écran par la
-    config) au lieu d'ouvrir sa liste."""
+    """Réécrit lancer.sh pour yuzu : plein écran automatique, et démarrage direct du jeu
+    quand c'est un fichier (.nsp/.xci) au lieu de la liste de yuzu."""
     if not re.match(r"yuzu", Path(exe).name, re.I):
         return False
     f = jeu_switch(Path(exe).parent)
-    if not f:
-        return False
-    (d / "lancer.sh").write_text(script_proton(d / "pfx", Path(exe), f'"{chemin_windows(f)}"'))
+    args = f'"{chemin_windows(f)}"' if f else ""
+    (d / "lancer.sh").write_text(script_yuzu(d / "pfx", Path(exe), args))
     (d / "lancer.sh").chmod(0o755)
     return True
 
