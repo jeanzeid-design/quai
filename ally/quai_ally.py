@@ -25,7 +25,7 @@ Règles :
 import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "16"
+VERSION = "17"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -1074,7 +1074,48 @@ exec "{LAUNCHERS / (emu + '.sh')}" -f -g "{nups[0]}"
 """)
     lanceur.chmod(0o755)
     meta.update(systeme="switch2", emu=emu)
+    regler_manette_sdl3(emu)
     etape(f"Jeu Switch 2 : lancé par {emu} (Linux), pas par l'émulateur Windows du repack.")
+    return True
+
+# Manette des émulateurs Switch 2 natifs (Orchid…, 06/12/2026) : SDL3 intégré, config globale
+# ~/.config/<emu>/qt-config.ini livrée sur le CLAVIER. Lancée par Steam, la manette est la
+# manette virtuelle de Steam nommée « Asus Rog Ally Controller » ; son guid SDL3 (nom compris)
+# a été relevé par ally/sonde/sonde_sdl3 dans l'environnement exact du jeu : hors de Steam il
+# diffère, d'où la valeur relevée ici. Correspondance SDL : a:b0 b:b1 x:b2 y:b3 back:b6
+# start:b7 guide:b8 L:b4 R:b5 L3:b9 R3:b10 croix hat0, gâchettes a2/a5, sticks a0/a1 et a3/a4.
+GUID_ALLY_SDL3 = "030079f6de280000ff11000001000000"
+
+def regler_manette_sdl3(emu, forcer=False):
+    ini = HOME / ".config" / emu / "qt-config.ini"
+    if not ini.exists():
+        return False
+    brut = ini.read_bytes().decode("utf-8", "replace")
+    if not forcer and f"guid:{GUID_ALLY_SDL3}" in brut:
+        return True
+    fin = "\r\n" if "\r\n" in brut else "\n"
+    g = f"guid:{GUID_ALLY_SDL3},port:0,engine:sdl"
+    b = lambda n: f"button:{n},{g}"
+    h = lambda d: f"hat:0,direction:{d},{g}"
+    t = lambda a: f"threshold:0.500000,axis:{a},invert:+,{g}"
+    st = lambda x, y: (f"deadzone:0.150000,invert_y:+,invert_x:+,offset_y:0.000000,axis_y:{y},"
+                       f"offset_x:0.000000,axis_x:{x},{g}")
+    regl = {"button_a": b(1), "button_b": b(0), "button_x": b(3), "button_y": b(2),
+            "button_l": b(4), "button_r": b(5), "button_zl": t(2), "button_zr": t(5),
+            "button_plus": b(7), "button_minus": b(6), "button_home": b(8),
+            "button_lstick": b(9), "button_rstick": b(10),
+            "button_dup": h("up"), "button_ddown": h("down"), "button_dleft": h("left"),
+            "button_dright": h("right"), "lstick": st(0, 1), "rstick": st(3, 4)}
+    sauve = ini.with_name("qt-config.ini.avant-quai")
+    if not sauve.exists():
+        shutil.copy2(ini, sauve)
+    L = brut.splitlines()
+    for i, l in enumerate(L):
+        m = re.match(r"player_0_([a-z_]+)(\\default)?=", l)
+        if m and m.group(1) in regl:
+            L[i] = (f"player_0_{m.group(1)}\\default=false" if m.group(2)
+                    else f'player_0_{m.group(1)}="{regl[m.group(1)]}"')
+    ini.write_bytes((fin.join(L) + fin).encode("utf-8"))
     return True
 
 def finaliser(args):
@@ -1088,6 +1129,7 @@ def finaliser(args):
             cible, opts = LAUNCHERS / "eden.sh", f'-f -g "{rom}"'
         elif meta["systeme"] == "switch2":
             cible, opts = LAUNCHERS / f"{meta.get('emu', 'orchid')}.sh", f'-f -g "{rom}"'
+            regler_manette_sdl3(meta.get("emu", "orchid"))
         else:
             core = next(c for c in ROM_MAP[rom.suffix.lower()][1] if (RA_CORES / f"{c}_libretro.so").exists())
             cible, opts = LAUNCHERS / "retroarch.sh", f'-L "{RA_CORES / (core + "_libretro.so")}" "{rom}"'
