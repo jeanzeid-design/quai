@@ -25,7 +25,7 @@ Règles :
 import binascii, glob, json, tempfile, os, re, shutil, signal, struct, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "12"
+VERSION = "13"
 HOME = Path.home()
 STEAM = HOME / ".local/share/Steam"
 CONF = HOME / ".config/quai"
@@ -984,8 +984,36 @@ def regler_manette_yuzu(d, exe):
             lignes[i] = l.split("\\")[0] + "\\default=false"
         elif re.match(r"(language_index|region_index)=", l):
             lignes[i] = l.split("=")[0] + "=2"
+        # Plein écran d'office, sans demande de confirmation à la fermeture (« Quitter le jeu »
+        # de Steam ferme proprement), souris masquée (06/12/2026, demande de Jean).
+        elif re.match(r"(fullscreen|confirmClose|hideInactiveMouse)\\default=", l):
+            lignes[i] = l.split("\\")[0] + "\\default=false"
+        elif re.match(r"(fullscreen|hideInactiveMouse)=", l):
+            lignes[i] = l.split("=")[0] + "=true"
+        elif re.match(r"confirmClose=", l):
+            lignes[i] = "confirmClose=false"
     ini.write_bytes((fin.join(lignes) + fin).encode("utf-8"))
     etape("Manette de l'Ally réglée dans yuzu.")
+    return True
+
+def jeu_switch(jeu):
+    """Fichier du jeu Switch à démarrer directement (le plus gros .nsp/.xci hors DLC et
+    mises à jour), ou None si le jeu est installé dans la NAND de yuzu (liste de yuzu)."""
+    cands = [p for p in Path(jeu).rglob("*") if p.suffix.lower() in (".nsp", ".xci")
+             and not re.search(r"dlc|update|patch", str(p.relative_to(jeu)), re.I)]
+    cands = [p for p in cands if p.stat().st_size > 1 << 30]
+    return max(cands, key=lambda p: p.stat().st_size) if cands else None
+
+def lancement_yuzu(d, exe):
+    """Réécrit lancer.sh pour que yuzu démarre le jeu tout de suite (en plein écran par la
+    config) au lieu d'ouvrir sa liste."""
+    if not re.match(r"yuzu", Path(exe).name, re.I):
+        return False
+    f = jeu_switch(Path(exe).parent)
+    if not f:
+        return False
+    (d / "lancer.sh").write_text(script_proton(d / "pfx", Path(exe), f'"{chemin_windows(f)}"'))
+    (d / "lancer.sh").chmod(0o755)
     return True
 
 def finaliser(args):
@@ -1010,6 +1038,7 @@ def finaliser(args):
         start, options = d, ""
         if regler_manette_yuzu(d, exe):
             meta["manette_yuzu"] = True
+        lancement_yuzu(d, exe)
     else:
         Path(exe).chmod(Path(exe).stat().st_mode | 0o755)
         lanceur, start, options = Path(exe), Path(exe).parent, ""
@@ -1339,6 +1368,8 @@ def main():
         elif cmd == "manette":
             d = trouver_jeu(args["id"]); m = fiche(d)
             ok = m.get("exe") and regler_manette_yuzu(d, m["exe"])
+            if m.get("exe"):
+                lancement_yuzu(d, m["exe"])
             if ok:
                 m["manette_yuzu"] = True; ecrire_fiche(d, m)
             emit("fin", ok=bool(ok), msg="Manette réglée dans yuzu." if ok else "Rien à régler (pas yuzu, ou manette absente).")
