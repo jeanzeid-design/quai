@@ -45,14 +45,15 @@ fi
 echo "→ installation"
 DEST="/Applications/Outils maison"
 mkdir -p "$DEST"
-# Ne jamais fermer un Quai ouvert : il peut suivre une installation de plus
-# d'une heure sur l'Ally (fermé ainsi en plein travail le 25/11/2026).
-# On attend que Jean le quitte lui-même, puis on installe.
-if pgrep -x Quai >/dev/null; then
-    echo "   Quai est ouvert : la nouvelle version s'installera quand tu l'auras quitté."
-    while pgrep -x Quai >/dev/null; do sleep 1; done   # 1 s : Jean le rouvre vite
-fi
-rm -rf "$DEST/Quai.app"
-cp -R "$APP" "$DEST/Quai.app"
+# Ne jamais fermer un Quai ouvert : il peut suivre une installation de plus d'une heure sur
+# l'Ally (fermé ainsi en plein travail le 25/11/2026). Depuis le 06/12/2026, on remplace
+# quand même l'application sur le disque (échange par renommage, le Quai ouvert continue de
+# tourner) : il envoie aussitôt le nouveau moteur à l'Ally, et se relance seul dès qu'il est
+# au repos (Quai.surveiller). Jean ne quitte presque jamais Quai.
+cp -R "$APP" "$DEST/.Quai.app.nouveau"
+[ -d "$DEST/Quai.app" ] && mv "$DEST/Quai.app" "$DEST/.Quai.app.ancien"
+mv "$DEST/.Quai.app.nouveau" "$DEST/Quai.app"
+rm -rf "$DEST/.Quai.app.ancien"
 touch "$DEST/Quai.app"
+pgrep -x Quai >/dev/null && echo "   Quai est ouvert : il prend le nouveau moteur tout de suite et se relancera seul au repos."
 echo "→ terminé : $DEST/Quai.app"

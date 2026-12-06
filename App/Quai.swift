@@ -274,9 +274,11 @@ final class Quai: ObservableObject {
     /// Vérifie l'Ally toutes les 20 s quand rien n'est en cours : passe en « injoignable »
     /// dès qu'elle s'endort, et se reconnecte seule à son réveil.
     func surveiller() async {
+        _ = Quai.empreinteAuLancement      // figée dès le lancement (static let est paresseux)
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 20_000_000_000)
             guard etapeLibre else { continue }
+            if Quai.nouvelleVersionInstallee() { Quai.relancer(); return }
             if await Ally.joignable() {
                 if connecte != true { await rafraichir() }
             } else {
@@ -286,6 +288,27 @@ final class Quai: ObservableObject {
     }
 
     func int(_ v: Any?) -> Int64 { (v as? NSNumber)?.int64Value ?? 0 }
+
+    // Mise à jour sans ⌘Q (06/12/2026) : build.sh remplace l'application sur le disque même
+    // ouverte ; si l'exécutable installé diffère de celui qui tourne, Quai se relance au repos.
+    static let empreinteAuLancement = empreinteExecutable()
+    static func empreinteExecutable() -> String {
+        guard let u = Bundle.main.executableURL,
+              let a = try? FileManager.default.attributesOfItem(atPath: u.resolvingSymlinksInPath().path)
+        else { return "" }
+        return "\((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)-\((a[.size] as? NSNumber)?.int64Value ?? 0)"
+    }
+    static func nouvelleVersionInstallee() -> Bool {
+        let e = empreinteExecutable()
+        return !e.isEmpty && !empreinteAuLancement.isEmpty && e != empreinteAuLancement
+    }
+    static func relancer() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; /usr/bin/open " + Ally.q(Bundle.main.bundlePath)]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
 
     // 1. dépôt d'un fichier sur la fenêtre
     func deposer(_ url: URL) {
